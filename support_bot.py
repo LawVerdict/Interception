@@ -45,8 +45,8 @@ AUTO_CLOSE_MINUTES = 30
 COOLDOWN_SECONDS = 60  # per person, between requests
 
 TYPES = {
-    "attack": {"label": "⚔️ Under attack", "color": 0xE74C3C},
-    "income": {"label": "💸 Low economic income", "color": 0xF39C12},
+    "attack": {"label": "Under attack", "color": 0xE74C3C},
+    "income": {"label": "Low economic income", "color": 0xF39C12},
 }
 
 ALLOWED_LINK_HOSTS = ("roblox.com", "ro.blox.com")
@@ -113,16 +113,16 @@ class SupportView(discord.ui.View):
     def embed(self, closed_by: Optional[str] = None, expired: bool = False) -> discord.Embed:
         t = TYPES[self.kind]
         if closed_by or expired:
-            title = "✅ Request closed"
+            title = "Request closed"
             color = 0x95A5A6
             if expired:
                 status = f"Expired. Auto-closed after {AUTO_CLOSE_MINUTES} minutes."
             else:
                 status = f"Closed by {closed_by}"
         else:
-            title = "🚨 Requesting for support"
+            title = "Requesting for support"
             color = t["color"]
-            status = f"🔴 Open · auto-closes <t:{int(self.expires_at.timestamp())}:R>"
+            status = f"Open · auto-closes <t:{int(self.expires_at.timestamp())}:R>"
 
         e = discord.Embed(
             title=title,
