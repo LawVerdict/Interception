@@ -68,7 +68,7 @@ TOKEN = os.environ.get("DISCORD_TOKEN", "")
 GUILD_ID = 1545960035719450715          # your server ID
 CHANNEL_ID = 1584481118449565748        # channel where requests get posted
 PING_ROLE_ID = 1584503231768170567      # the one role pinged on every request
-STAFF_ROLE_ID = 1584507700140572803     # staff role
+STAFF_ROLE_ID = 1584831853314052098     # staff role
 OWNER_ROLE_ID = 1490312620404904067     # owner role
 CO_OWNER_ROLE_ID = 1114913950228816003  # co-owner role
 
