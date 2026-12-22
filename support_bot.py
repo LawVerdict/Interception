@@ -68,7 +68,7 @@ TOKEN = os.environ.get("DISCORD_TOKEN", "")
 GUILD_ID = 1545960035719450715          # your server ID
 CHANNEL_ID = 1584481118449565748        # channel where requests get posted
 PING_ROLE_ID = 1584503231768170567      # the one role pinged on every request
-STAFF_ROLE_ID = 1584831853314052098     # staff role
+STAFF_ROLE_ID = 1584507700140572803     # staff role
 OWNER_ROLE_ID = 1490312620404904067     # owner role
 CO_OWNER_ROLE_ID = 1114913950228816003  # co-owner role
 
@@ -76,6 +76,8 @@ LOG_CHANNEL_ID = 0  # optional: staff channel for a one-line log of closed reque
 
 CLOSE_BUTTON_LABEL = "All clear"
 AUTO_CLOSE_MINUTES = 30
+INACTIVITY_MINUTES = 15     # close+delete if nobody taps Responding for this long
+CLOSE_DELETE_SECONDS = 120  # delete the post this long after All clear / expiry
 REMIND_AFTER_MINUTES = 5   # re-ping the role once if nobody has responded by then
 COOLDOWN_SECONDS = 30      # per person, between requests
 SIGNUP_COOLDOWN_SECONDS = 8  # per person, between sign-up attempts (protects the Roblox lookup)
@@ -363,6 +365,7 @@ class SupportView(discord.ui.View):
         responders=None,
         created=None,
         reminded=False,
+        last_activity=None,
     ):
         super().__init__(timeout=None)
         self.req_id = req_id
@@ -375,6 +378,7 @@ class SupportView(discord.ui.View):
         self.need = need
         self.responders = list(responders or [])
         self.created = created or time.time()
+        self.last_activity = last_activity or self.created
         self.reminded = reminded
         self.closed = False
         self.message = None
@@ -409,6 +413,7 @@ class SupportView(discord.ui.View):
             "need": self.need,
             "responders": self.responders,
             "created": self.created,
+            "last_activity": self.last_activity,
             "reminded": self.reminded,
         }
 
@@ -426,6 +431,7 @@ class SupportView(discord.ui.View):
             responders=d.get("responders"),
             created=d.get("created"),
             reminded=d.get("reminded", False),
+            last_activity=d.get("last_activity"),
         )
 
     def persist(self):
@@ -436,6 +442,10 @@ class SupportView(discord.ui.View):
     @property
     def expires_at(self) -> float:
         return self.created + AUTO_CLOSE_MINUTES * 60
+
+    @property
+    def inactivity_deadline(self) -> float:
+        return self.last_activity + INACTIVITY_MINUTES * 60
 
     # --- the post itself ---
 
@@ -512,6 +522,7 @@ class SupportView(discord.ui.View):
             joined = True
             reply = "You're marked as responding. Open the profile to join them."
 
+        self.last_activity = time.time()
         self.persist()
         await interaction.response.edit_message(embed=self.embed(), view=self)
         await interaction.followup.send(reply, ephemeral=True)
@@ -534,6 +545,7 @@ class SupportView(discord.ui.View):
             embed=self.embed(closed_by=closer.display_name), view=self
         )
         spawn(self.send_log(closer_id=closer.id, expired=False))
+        spawn(self.delete_later())
 
     # --- closing, timers, notifications ---
 
@@ -549,7 +561,7 @@ class SupportView(discord.ui.View):
             store.save()
         self.stop()
 
-    async def expire(self):
+    async def expire(self, reason: str = "expired"):
         if self.closed:
             return
         self.finish_state()
@@ -558,6 +570,14 @@ class SupportView(discord.ui.View):
         except discord.HTTPException:
             pass  # message was deleted or can't be edited
         await self.send_log(closer_id=None, expired=True)
+        spawn(self.delete_later())
+
+    async def delete_later(self):
+        await asyncio.sleep(CLOSE_DELETE_SECONDS)
+        try:
+            await self.message.delete()
+        except (discord.NotFound, discord.HTTPException):
+            pass
 
     async def notify_requester(self, responder):
         name = discord.utils.escape_markdown(responder.display_name)
@@ -606,9 +626,9 @@ class SupportView(discord.ui.View):
             pass
 
     async def run_timers(self):
-        remind_at = self.created + REMIND_AFTER_MINUTES * 60
+        # one-shot reminder
         if not self.reminded:
-            delay = remind_at - time.time()
+            delay = self.created + REMIND_AFTER_MINUTES * 60 - time.time()
             if delay > 0:
                 await asyncio.sleep(delay)
             if self.closed:
@@ -617,12 +637,23 @@ class SupportView(discord.ui.View):
             if not self.responders:
                 await self.send_reminder()
             self.persist()
-        delay = self.expires_at - time.time()
-        if delay > 0:
-            await asyncio.sleep(delay)
-        if self.closed:
-            return
-        await self.expire()
+
+        # loop: close on inactivity or the hard cap, whichever comes first
+        while not self.closed:
+            hard_cap = self.created + AUTO_CLOSE_MINUTES * 60
+            target = min(self.inactivity_deadline, hard_cap)
+            delay = target - time.time()
+            if delay > 0:
+                await asyncio.sleep(delay)
+            if self.closed:
+                return
+            now = time.time()
+            if now >= self.inactivity_deadline:
+                await self.expire(reason="inactivity")
+                return
+            if now >= hard_cap:
+                await self.expire(reason="expired")
+                return
 
     def start_timer(self):
         self._timer = asyncio.create_task(self.run_timers())
@@ -666,7 +697,7 @@ class SupportBot(discord.Client):
             view.message = message
             if time.time() >= view.created + REMIND_AFTER_MINUTES * 60:
                 view.reminded = True  # too late for a reminder after downtime
-            if time.time() >= view.expires_at:
+            if time.time() >= view.expires_at or time.time() >= view.inactivity_deadline:
                 await view.expire()
                 continue
             open_by_user[view.author_id] = view
